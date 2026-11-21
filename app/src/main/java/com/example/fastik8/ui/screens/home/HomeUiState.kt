@@ -15,5 +15,7 @@ data class HomeUiState(
 
     val isPingVisible: Boolean = false,
 
-    val connectedSeconds: Long = 0
+    val connectedSeconds: Long = 0,
+
+    val isAuthorized: Boolean = true
 )

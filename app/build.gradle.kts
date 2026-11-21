@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -6,6 +7,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -19,6 +24,10 @@ android {
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val testLink = localProperties.getProperty("VLESS_TEST_LINK", "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "VLESS_TEST_LINK", "\"$testLink\"")
     }
 
     buildTypes {
@@ -39,6 +48,7 @@ android {
     // Включаем Jetpack Compose в проекте
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -79,4 +89,6 @@ dependencies {
 
     // Системная заставка: держит экран, пока не загрузится тема (убирает мигание)
     implementation(libs.androidx.core.splashscreen)
+    implementation(files("libs/libv2ray.aar"))
+    testImplementation("org.json:json:20240303")
 }
