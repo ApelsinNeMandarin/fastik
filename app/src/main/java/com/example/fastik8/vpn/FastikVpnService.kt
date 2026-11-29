@@ -9,7 +9,18 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.example.fastik8.R
 import com.example.fastik8.core.model.ConnectionState
+import com.example.fastik8.data.source.TestVlessSource
+import com.example.fastik8.data.vless.XrayConfigBuilder
+import com.example.fastik8.domain.model.VlessConfig
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import javax.inject.Inject
 
@@ -19,7 +30,21 @@ class FastikVpnService : VpnService() {
     @Inject lateinit var statusHolder: VpnStatusHolder
 
     @Inject lateinit var notificationFactory: VpnNotificationFactory
+
+    @Inject lateinit var xrayCore: XrayCore
+
+    @Inject lateinit var vlessSource: TestVlessSource
+
+    @Inject lateinit var configBuilder: XrayConfigBuilder
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private var startJob: Job? = null
+    private var stopJob: Job? = null
+
     private var tunInterface: ParcelFileDescriptor? = null
+
+    private var activeConfig: VlessConfig? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -30,28 +55,38 @@ class FastikVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    // Включение туннеля
     private fun startTunnel() {
-        if (tunInterface != null) return
+        if (startJob?.isActive == true || tunInterface != null) return
 
         statusHolder.update(ConnectionState.CONNECTING)
 
         showForegroundNotification()
-        val tun = try {
-            createTunnelBuilder().establish()
-        } catch (e: Exception) {
-            Log.e(TAG, "Не удалось создать туннель: ${e.message}")
-            null
-        }
-        if (tun == null) {
-            stopTunnel()
-            return
-        }
 
-        tunInterface = tun
-        statusHolder.update(ConnectionState.CONNECTED)
-        Log.i(TAG, "Туннель создан")
+        startJob = serviceScope.launch {
+            try {
+                val vless = vlessSource.getConfig().getOrThrow()
+                activeConfig = vless
+                val configJson = configBuilder.build(vless)
+
+                val tun = createTunnelBuilder().establish()
+                    ?: throw IllegalStateException("Система не создала туннель")
+                tunInterface = tun
+
+                withContext(Dispatchers.IO) {
+                    xrayCore.start(configJson, tun.fd)
+                }
+
+                statusHolder.update(ConnectionState.CONNECTED)
+                Log.i(TAG, "VPN включён")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Не удалось включить VPN: ${redact(e.message)}")
+                stopTunnel()
+            }
+        }
     }
+
     private fun showForegroundNotification() {
         val notification = notificationFactory.build()
 
@@ -65,6 +100,7 @@ class FastikVpnService : VpnService() {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
+
     private fun createTunnelBuilder(): Builder {
         val builder = Builder()
             .setSession(getString(R.string.app_name))
@@ -80,25 +116,49 @@ class FastikVpnService : VpnService() {
             try {
                 builder.addDisallowedApplication(packageName)
             } catch (e: Exception) {
-                Log.w(TAG, "Не удалось исключить приложение из туннеля: ${e.message}")
+                Log.w(TAG, "Не удалось исключить приложение из туннеля: ${e.javaClass.simpleName}")
             }
         }
         return builder
     }
+
     private fun stopTunnel() {
-        closeTunnel()
-        statusHolder.update(ConnectionState.DISCONNECTED)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (stopJob?.isActive == true) return
+
+        startJob?.cancel()
+        startJob = null
+
+        stopJob = serviceScope.launch {
+            withContext(Dispatchers.IO) { xrayCore.stop() }
+            Log.i(TAG, "Остановка: ядро остановлено")
+
+            closeTunnel()
+            Log.i(TAG, "Остановка: карта закрыта")
+            activeConfig = null
+            statusHolder.update(ConnectionState.DISCONNECTED)
+
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun closeTunnel() {
         try {
             tunInterface?.close()
         } catch (e: IOException) {
-            Log.w(TAG, "Ошибка при закрытии туннеля: ${e.message}")
+            Log.w(TAG, "Ошибка при закрытии туннеля: ${e.javaClass.simpleName}")
         }
         tunInterface = null
+    }
+
+    private fun redact(text: String?): String {
+        var result = text ?: return "нет сообщения"
+        val config = activeConfig ?: return result
+
+        listOf(config.uuid, config.publicKey, config.shortId)
+            .filter { it.isNotBlank() }
+            .forEach { secret -> result = result.replace(secret, "***") }
+        return result
     }
 
     override fun onRevoke() {
@@ -108,8 +168,11 @@ class FastikVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
+        xrayCore.stop()
         closeTunnel()
         statusHolder.update(ConnectionState.DISCONNECTED)
+        Log.i(TAG, "Сервис уничтожен")
         super.onDestroy()
     }
 
