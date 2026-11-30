@@ -1,9 +1,9 @@
 package com.example.fastik8.ui.screens.home
 
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.fastik8.core.model.ConnectionState
+import com.example.fastik8.core.model.VpnError
 import com.example.fastik8.domain.repository.IpRepository
 import com.example.fastik8.vpn.VpnController
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.random.Random
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -28,13 +27,25 @@ class HomeViewModel @Inject constructor(
 
     private var ipJob: Job? = null
     private var pingJob: Job? = null
-    private var timerJob: Job? = null
+    private var errorJob: Job? = null
 
     init {
         refreshIp()
 
         viewModelScope.launch {
             vpnController.state.collect { newState -> onVpnStateChanged(newState) }
+        }
+
+        viewModelScope.launch {
+            vpnController.error.collect { error ->
+                if (error != null) showError(error)
+            }
+        }
+
+        viewModelScope.launch {
+            vpnController.sessionStats.collect { stats ->
+                _uiState.update { it.copy(session = stats) }
+            }
         }
     }
 
@@ -44,7 +55,6 @@ class HomeViewModel @Inject constructor(
         when (_uiState.value.connectionState) {
             ConnectionState.DISCONNECTED -> vpnController.connect()
             ConnectionState.CONNECTED -> vpnController.disconnect()
-            // Пока идёт подключение, повторные нажатия игнорируем
             ConnectionState.CONNECTING -> Unit
         }
     }
@@ -66,12 +76,10 @@ class HomeViewModel @Inject constructor(
 
         when {
             newState == ConnectionState.CONNECTED && oldState != ConnectionState.CONNECTED -> {
-                startTimer()
                 refreshIp()
                 measurePing()
             }
             newState == ConnectionState.DISCONNECTED && oldState != ConnectionState.DISCONNECTED -> {
-                stopTimer()
                 pingJob?.cancel()
                 _uiState.update { it.copy(pingMs = null, isPingLoading = false) }
                 refreshIp()
@@ -79,28 +87,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun startTimer() {
-        timerJob?.cancel()
-        val startedAt = SystemClock.elapsedRealtime()
-
-        timerJob = viewModelScope.launch {
-            while (true) {
-                val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
-                _uiState.update { it.copy(connectedSeconds = seconds) }
-                delay(TIMER_TICK_MS)
-            }
-        }
-    }
-
-    private fun stopTimer() {
-        timerJob?.cancel()
-        _uiState.update { it.copy(connectedSeconds = 0) }
-    }
-
     private fun refreshIp() {
         ipJob?.cancel()
-        _uiState.update { it.copy(isIpLoading = true) }
 
+        val serverAddress = vpnController.serverAddress.value
+        if (_uiState.value.connectionState == ConnectionState.CONNECTED && serverAddress != null) {
+            _uiState.update { it.copy(ipAddress = serverAddress, isIpLoading = false) }
+            return
+        }
+
+        _uiState.update { it.copy(isIpLoading = true) }
         ipJob = viewModelScope.launch {
             val ip = ipRepository.getPublicIp()
             _uiState.update { it.copy(ipAddress = ip, isIpLoading = false) }
@@ -112,17 +108,29 @@ class HomeViewModel @Inject constructor(
         _uiState.update { it.copy(isPingLoading = true) }
 
         pingJob = viewModelScope.launch {
-            delay(Random.nextLong(PING_MIN_DELAY_MS, PING_MAX_DELAY_MS))
-            val ping = Random.nextInt(PING_MIN_MS, PING_MAX_MS + 1)
-            _uiState.update { it.copy(pingMs = ping, isPingLoading = false) }
+            vpnController.measurePing()
+                .onSuccess { ms ->
+                    _uiState.update { it.copy(pingMs = ms, isPingLoading = false) }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(pingMs = null, isPingLoading = false) }
+                    showError(VpnError.SERVER_UNREACHABLE)
+                }
+        }
+    }
+
+    private fun showError(error: VpnError) {
+        errorJob?.cancel()
+        _uiState.update { it.copy(error = error) }
+
+        errorJob = viewModelScope.launch {
+            delay(ERROR_SHOW_MS)
+            _uiState.update { it.copy(error = null) }
+            vpnController.clearError()
         }
     }
 
     private companion object {
-        const val PING_MIN_MS = 30
-        const val PING_MAX_MS = 150
-        const val PING_MIN_DELAY_MS = 400L
-        const val PING_MAX_DELAY_MS = 1200L
-        const val TIMER_TICK_MS = 250L
+        const val ERROR_SHOW_MS = 6_000L
     }
 }

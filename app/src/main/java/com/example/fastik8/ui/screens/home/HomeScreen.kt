@@ -17,6 +17,7 @@ import com.example.fastik8.core.constants.Dimens
 import com.example.fastik8.core.model.ConnectionState
 import com.example.fastik8.ui.screens.home.components.ConnectionStatusText
 import com.example.fastik8.ui.screens.home.components.IpInfoRow
+import com.example.fastik8.ui.screens.home.components.StatusDetails
 import com.example.fastik8.ui.screens.home.components.VpnConnectButton
 
 @Composable
@@ -67,6 +68,12 @@ private fun HomeContent(
             Spacer(modifier = Modifier.height(Dimens.SpacingXs))
 
             ConnectionStatusText(connectionState = state.connectionState)
+
+            StatusDetails(
+                error = state.error,
+                session = state.session,
+                isConnected = state.connectionState == ConnectionState.CONNECTED
+            )
         }
 
         IpInfoRow(
@@ -75,7 +82,7 @@ private fun HomeContent(
             pingMs = state.pingMs,
             isPingLoading = state.isPingLoading,
             canRefreshPing = state.connectionState == ConnectionState.CONNECTED,
-            connectedSeconds = state.connectedSeconds,
+            connectedSeconds = state.session.elapsedSeconds,
             onRefreshPingClick = onPingRefreshClick,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)

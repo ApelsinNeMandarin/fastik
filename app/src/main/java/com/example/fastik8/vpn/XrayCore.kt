@@ -7,9 +7,10 @@ import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
 import javax.inject.Inject
+import javax.inject.Singleton
 
+@Singleton
 class XrayCore @Inject constructor(
-    // Контекст всего приложения, нужен для пути к папке с файлами
     @ApplicationContext private val context: Context
 ) {
 
@@ -40,7 +41,6 @@ class XrayCore @Inject constructor(
         Libv2ray.initCoreEnv(context.filesDir.absolutePath, "")
 
         val newController = Libv2ray.newCoreController(callbackHandler)
-
         newController.startLoop(configJson, tunFd)
 
         controller = newController
@@ -55,6 +55,17 @@ class XrayCore @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "Ошибка при остановке ядра: ${e.javaClass.simpleName}")
         }
+    }
+
+    fun measureDelay(url: String): Long {
+        val current = synchronized(this) { controller }
+            ?: throw IllegalStateException("Ядро не запущено")
+        return current.measureDelay(url)
+    }
+
+    fun queryTraffic(): String {
+        val current = synchronized(this) { controller } ?: return ""
+        return current.queryAllOutboundTrafficStats()
     }
 
     private companion object {

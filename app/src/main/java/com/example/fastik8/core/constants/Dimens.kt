@@ -54,4 +54,6 @@ object Dimens {
     val TimerBorder = fromDesign(17)
 
     val ActionIconSize = 20.dp
+
+    val StatusDetailsHeight = 48.dp
 }

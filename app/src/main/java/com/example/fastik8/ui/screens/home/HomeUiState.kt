@@ -1,6 +1,8 @@
 package com.example.fastik8.ui.screens.home
 
 import com.example.fastik8.core.model.ConnectionState
+import com.example.fastik8.core.model.SessionStats
+import com.example.fastik8.core.model.VpnError
 
 data class HomeUiState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
@@ -15,7 +17,9 @@ data class HomeUiState(
 
     val isPingVisible: Boolean = false,
 
-    val connectedSeconds: Long = 0,
+    val isAuthorized: Boolean = true,
 
-    val isAuthorized: Boolean = true
+    val error: VpnError? = null,
+
+    val session: SessionStats = SessionStats.EMPTY
 )
